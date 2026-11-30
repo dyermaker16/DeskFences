@@ -107,6 +107,11 @@ public sealed class DesktopDoubleClick : IDisposable
                 _dispatcher.BeginInvoke(_onDoubleClick);
         }
         catch (COMException) { }
+        catch (Exception ex)
+        {
+            // Runs on the thread pool, where an uncaught error would close the whole app.
+            CrashLog.Write(ex, "desktop double-click");
+        }
         finally
         {
             Win32.SetThreadDpiAwarenessContext(oldContext);

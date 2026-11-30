@@ -286,7 +286,8 @@ public partial class FenceWindow : FluentWindow
 
     // On start and on "Show all fences". Only the contents fade: the acrylic backdrop needs a
     // normal (non-layered) window, and a normal window can't fade as a whole.
-    private void FadeIn()
+    // App also calls it to say "I'm already running" when the exe is started a second time.
+    public void FadeIn()
     {
         ContentRoot.BeginAnimation(OpacityProperty,
             new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = new QuadraticEase() });

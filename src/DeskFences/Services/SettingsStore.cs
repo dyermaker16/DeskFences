@@ -13,7 +13,15 @@ public sealed class SettingsStore
     private static readonly string FilePath = Path.Combine(Folder, "fences.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
+    // OneDrive or an antivirus can hold the file for a moment: try a few times before giving up.
+    private const int Attempts = 5;
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(100);
+
     private readonly DispatcherTimer _saveTimer;
+
+    // True when the file exists but couldn't be read. Saving then would replace the real layout
+    // with an empty one, so nothing is written until the app is restarted.
+    private bool _readOnly;
 
     public SettingsStore()
     {
@@ -28,15 +36,35 @@ public sealed class SettingsStore
         if (!File.Exists(FilePath))
             return;
 
+        string json;
         try
         {
-            Settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
+            json = Retry(() => File.ReadAllText(FilePath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _readOnly = true;
+            CrashLog.Write(ex, "could not read fences.json, not saving this session");
+            return;
+        }
+
+        try
+        {
+            Settings = JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
         }
         catch (JsonException)
         {
             // Never silently throw away a layout: keep the broken file next to the new one.
             var backup = Path.Combine(Folder, $"fences.json.broken-{DateTime.Now:yyyyMMdd-HHmmss}");
-            File.Move(FilePath, backup);
+            try
+            {
+                Retry(() => File.Move(FilePath, backup));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _readOnly = true;   // couldn't keep a copy, so don't overwrite it either
+                CrashLog.Write(ex, "could not back up a broken fences.json, not saving this session");
+            }
             Settings = new AppSettings();
         }
     }
@@ -51,11 +79,40 @@ public sealed class SettingsStore
     public void SaveNow()
     {
         _saveTimer.Stop();
-        Directory.CreateDirectory(Folder);
+        if (_readOnly)
+            return;
 
-        // Write to a temp file first, so a crash mid-write can't corrupt fences.json.
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(Settings, Options));
-        File.Move(tmp, FilePath, overwrite: true);
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            var json = JsonSerializer.Serialize(Settings, Options);
+
+            // Write to a temp file first, so a crash mid-write can't corrupt fences.json.
+            var tmp = FilePath + ".tmp";
+            Retry(() => File.WriteAllText(tmp, json));
+            Retry(() => File.Move(tmp, FilePath, overwrite: true));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The next change saves again; never crash the app over it.
+            CrashLog.Write(ex, "could not save fences.json");
+        }
+    }
+
+    private static void Retry(Action action) => Retry(() => { action(); return true; });
+
+    private static T Retry<T>(Func<T> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return action();
+            }
+            catch (Exception ex) when (attempt < Attempts && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(RetryDelay);
+            }
+        }
     }
 }

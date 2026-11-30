@@ -85,7 +85,7 @@ public sealed class TrayIcon : IDisposable
         _icon = new WinForms.NotifyIcon
         {
             Icon = LoadTrayIcon(),
-            Text = "Desk Fences",
+            Text = $"Desk Fences {typeof(TrayIcon).Assembly.GetName().Version?.ToString(3)}",
             ContextMenuStrip = menu,
             Visible = true
         };

@@ -22,4 +22,7 @@ public class ItemTile
     public string Name { get; }
     public bool IsMissing { get; }
     public ImageSource? Icon { get; }
+
+    // Screen readers name each tile with this (otherwise they read the class name).
+    public override string ToString() => Name;
 }

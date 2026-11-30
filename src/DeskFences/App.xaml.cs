@@ -31,16 +31,32 @@ public partial class App : Application
         _mutex = new Mutex(true, "DeskFences.SingleInstance", out var isNew);
         if (!isNew)
         {
+            // Already running: ask that copy to show its fences, then quit.
+            try
+            {
+                using var show = EventWaitHandle.OpenExisting(ShowEventName);
+                show.Set();
+            }
+            catch (WaitHandleCannotBeOpenedException) { }
             Shutdown();
             return;
         }
 
         base.OnStartup(e);
         DispatcherUnhandledException += OnUnhandledException;
+        // Errors on other threads can't be survived, but at least leave a trace in crash.log.
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => CrashLog.Write(args.ExceptionObject, "fatal");
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            CrashLog.Write(args.Exception, "background task");
+            args.SetObserved();
+        };
 
         _store = new SettingsStore();
         _store.Load();
         _store.Settings.Theme = ApplyTheme(_store.Settings.Theme);
+        if (_store.Settings.StartWithWindows)
+            StartupRegistration.KeepUpToDate();
         if (_store.Settings.Fences.Count == 0)
         {
             // First run: two starter fences.
@@ -66,10 +82,33 @@ public partial class App : Application
         _desktopClick = new DesktopDoubleClick(ToggleFences);
         if (_store.Settings.DoubleClickDesktopToggles)
             _desktopClick.Start();
+
+        // A second launch sets this event (see the top of OnStartup).
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent,
+            (_, _) => Dispatcher.BeginInvoke(ShowFromSecondLaunch), null, Timeout.Infinite, executeOnlyOnce: false);
+    }
+
+    private const string ShowEventName = "DeskFences.ShowFences";
+    private EventWaitHandle? _showEvent;
+    private RegisteredWaitHandle? _showWait;
+
+    // Starting the exe again means "where are my fences?": bring them back, or show they're here.
+    private void ShowFromSecondLaunch()
+    {
+        if (!_fencesVisible)
+        {
+            ToggleFences();
+            return;
+        }
+        foreach (var fence in _fences)
+            fence.FadeIn();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _showWait?.Unregister(null);
+        _showEvent?.Dispose();
         _store?.SaveNow();
         _desktopClick?.Dispose();
         _tray?.Dispose();
@@ -176,13 +215,7 @@ public partial class App : Application
     // %AppData%\DeskFences\crash.log and keep running.
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        try
-        {
-            Directory.CreateDirectory(SettingsStore.Folder);
-            File.AppendAllText(Path.Combine(SettingsStore.Folder, "crash.log"),
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {e.Exception}{Environment.NewLine}{Environment.NewLine}");
-        }
-        catch (IOException) { }
+        CrashLog.Write(e.Exception);
         e.Handled = true;
     }
 
