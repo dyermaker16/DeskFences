@@ -88,7 +88,7 @@ public partial class FenceWindow : FluentWindow
         };
         Closed += (_, _) => LiquidGlass.Changed -= OnGlassChanged;
         LocationChanged += (_, _) => DrawGlassSoon();
-        SizeChanged += (_, _) => DrawGlassSoon();
+        SizeChanged += (_, _) => DrawGlass();   // at once, so the pane never lags behind the window
 
         // WPF-UI's TitleBar adds its own hook when it loads, and shows the system menu on a
         // right-click. Hooks run newest first, so add ours after it to get those clicks first.
@@ -263,18 +263,16 @@ public partial class FenceWindow : FluentWindow
         GlassImage.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
         ThemeLayer.Visibility = glass ? Visibility.Collapsed : Visibility.Visible;
         TintLayer.CornerRadius = new CornerRadius(glass ? GlassCorner : 0);
-        // The pane has its own corners. A shadow would still follow the window's square ones.
-        WindowCornerPreference = glass ? WindowCornerPreference.DoNotRound : WindowCornerPreference.Round;
-        var shadow = glass ? 1u : 0u;   // 1 = never, 0 = as usual
-        Win32.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,
-            Win32.DWMWA_NCRENDERING_POLICY, ref shadow, sizeof(uint));
+        // Windows keeps drawing its own frame (shadow, small round corners) outside the pane. Don't
+        // turn that off with DWMWA_NCRENDERING_POLICY: Windows then paints a Windows 7 title bar
+        // over the fence every time it changes size.
         if (glass)
             DrawGlass();
         else
             GlassImage.Source = null;
     }
 
-    // A roll changes width and height in turn, so draw once, just before the frame is shown.
+    // Left and Top change in turn, so draw once, just before the frame is shown.
     private void DrawGlassSoon()
     {
         if (!LiquidGlass.IsActive || _glassWaiting)
@@ -481,9 +479,18 @@ public partial class FenceWindow : FluentWindow
             if (!window._rolling)
                 return;
             var t = (double)e.NewValue;
-            window.Width = window._rollFrom.Width + (window._rollTo.Width - window._rollFrom.Width) * t;
-            window.Height = window._rollFrom.Height + (window._rollTo.Height - window._rollFrom.Height) * t;
+            window.Resize(window._rollFrom.Width + (window._rollTo.Width - window._rollFrom.Width) * t,
+                window._rollFrom.Height + (window._rollTo.Height - window._rollFrom.Height) * t);
         }));
+
+    // Both at once: WPF's Width and Height resize the window one after the other, which shows.
+    private void Resize(double width, double height)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        Win32.SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, 0, 0,
+            (int)Math.Round(width * dpi.DpiScaleX), (int)Math.Round(height * dpi.DpiScaleY),
+            Win32.SWP_NOMOVE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+    }
 
     private bool _rolling;
     private bool _settling;
@@ -610,6 +617,8 @@ public partial class FenceWindow : FluentWindow
 
         void Finish()
         {
+            if (animate)
+                Resize(target.Width, target.Height);
             // Setting Width resizes the window at once, while Height is still a frame behind.
             _settling = true;
             _rolling = false;
@@ -617,6 +626,7 @@ public partial class FenceWindow : FluentWindow
             Width = target.Width;
             Height = target.Height;
             _settling = false;
+            ItemsArea.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto;
             // Rolled up it has a fixed size; expand it to resize.
             MinWidth = collapsed ? small.Width : ExpandedMinWidth;
             MaxWidth = collapsed ? small.Width : double.PositiveInfinity;
@@ -634,6 +644,8 @@ public partial class FenceWindow : FluentWindow
         }
 
         _rolling = true;
+        // Half open, the icons don't fit yet: no scrollbar for that moment.
+        ItemsArea.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Hidden;
         var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
         RollRotation.BeginAnimation(RotateTransform.AngleProperty,
             new DoubleAnimation(angle, RollDuration) { EasingFunction = ease });

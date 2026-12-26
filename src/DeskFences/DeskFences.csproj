@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <!-- Made by tools/make-icon.ps1. Used for the exe (Explorer, Start menu) and the tray. -->
     <ApplicationIcon>Assets\DeskFences.ico</ApplicationIcon>
     <!-- WFO0003 wants DPI set through WinForms' startup API. This is a WPF app (WinForms is only

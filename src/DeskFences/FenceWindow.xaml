@@ -12,7 +12,8 @@
                  FontFamily="{DynamicResource FenceFontFamily}">
     <Grid>
     <!-- Liquid theme: the finished pane, one image pixel per screen pixel (Glass/LiquidGlass.cs). -->
-    <Image x:Name="GlassImage" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False"
+    <Image x:Name="GlassImage" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top"
+           Visibility="Collapsed" IsHitTestVisible="False"
            RenderOptions.BitmapScalingMode="NearestNeighbor" />
     <Grid x:Name="ContentRoot" Opacity="0">
         <Grid.RowDefinitions>

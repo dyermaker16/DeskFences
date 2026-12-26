@@ -89,7 +89,6 @@ internal static class Win32
     internal const int WM_NCACTIVATE = 0x0086;
     internal const int DWMWA_BORDER_COLOR = 34;          // Windows 11
     internal const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
-    internal const int DWMWA_NCRENDERING_POLICY = 2;     // the window shadow
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern IntPtr DefWindowProc(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
