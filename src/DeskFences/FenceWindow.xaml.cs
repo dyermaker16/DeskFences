@@ -45,6 +45,12 @@ public partial class FenceWindow : FluentWindow
     public event Action? NewFenceRequested;
     public event Action<FenceWindow>? DeleteRequested;
     public event Action<FenceWindow>? RolledByUser;   // the roll-up arrow was clicked
+    public event Action? ItemsChanged;                // an icon was added, moved or removed
+    public event Action<IReadOnlyList<string>>? ItemsDropped;   // paths the user dropped here
+    public event Action<string>? ItemRemoved;         // path the user took out of this fence
+
+    // The tallest this fence may open right now, so the stack under it stays on screen (set by App).
+    public Func<FenceWindow, double>? HeightLimit { get; set; }
 
     public bool IsIconFence => Model.Kind == FenceKinds.Icons;
 
@@ -57,7 +63,9 @@ public partial class FenceWindow : FluentWindow
             ShowWidget(monitor);
 
         Title = model.Title;
-        TitleText.Text = model.Title;
+        RefreshTiles();
+        TileList.ItemsSource = Tiles;
+        ShowTitle();
         Left = model.Left;
         Top = model.Top;
         Width = model.Width;
@@ -67,10 +75,6 @@ public partial class FenceWindow : FluentWindow
         ApplyTint();
         if (model.IsCollapsed)
             ApplyCollapsed(animate: false);
-
-        foreach (var item in model.Items)
-            Tiles.Add(new ItemTile(item));
-        TileList.ItemsSource = Tiles;
 
         SourceInitialized += (_, _) =>
         {
@@ -100,10 +104,15 @@ public partial class FenceWindow : FluentWindow
             if (!HasNormalPlacement)
                 return;
             // Rolled up (or rolling), the window is smaller than the fence: keep the saved size.
-            if (Model.IsCollapsed || _rolling)
+            if (Model.IsCollapsed || _rolling || _settling)
                 return;
             Model.Width = Width;
-            Model.Height = Height;
+            // Opened shorter than usual to fit the screen: that isn't the height the user chose.
+            if (_shortened == null || Math.Abs(Height - _shortened.Value) > 1)
+            {
+                _shortened = null;
+                Model.Height = Height;
+            }
             _store.RequestSave();
         };
 
@@ -131,6 +140,72 @@ public partial class FenceWindow : FluentWindow
     }
 
     private bool IsWidget => Model.Kind != FenceKinds.Icons;
+
+    // The "New" fence stays out of sight while it has nothing to show.
+    public bool HasSomethingToShow => !Model.IsInbox || Tiles.Count > 0;
+
+    private void ShowTitle()
+    {
+        TitleText.Text = Model.IsInbox ? $"{Model.Title}  ·  {Tiles.Count}" : Model.Title;
+    }
+
+    // Matches the tiles to the model and to what is on disk now. An icon deleted from the desktop is
+    // not shown, but it keeps its place in the model: updates often delete and recreate a shortcut.
+    public void RefreshTiles()
+    {
+        var old = Tiles.ToDictionary(t => t.Item);
+        var wanted = new List<ItemTile>();
+        foreach (var item in Model.Items)
+        {
+            if (DesktopWatcher.IsGone(item.Path))
+            {
+                IconService.Forget(item.Path);
+                continue;
+            }
+            if (old.TryGetValue(item, out var tile) && tile.IsUpToDate)
+            {
+                wanted.Add(tile);
+                continue;
+            }
+            IconService.Forget(item.Path);
+            wanted.Add(new ItemTile(item));
+        }
+
+        if (wanted.SequenceEqual(Tiles))
+            return;
+        Tiles.Clear();
+        foreach (var tile in wanted)
+            Tiles.Add(tile);
+        AfterItemsChanged();
+    }
+
+    public void AddItem(FenceItem item)
+    {
+        if (Model.Items.Any(i => string.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase)))
+            return;
+        Model.Items.Add(item);
+        Tiles.Add(new ItemTile(item));
+        AfterItemsChanged();
+    }
+
+    // Takes an icon out of this fence only. The file itself is never touched.
+    public void RemoveItem(string path)
+    {
+        Model.Items.RemoveAll(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
+        foreach (var tile in Tiles.Where(t => string.Equals(t.Item.Path, path, StringComparison.OrdinalIgnoreCase)).ToList())
+            Tiles.Remove(tile);
+        AfterItemsChanged();
+    }
+
+    private void AfterItemsChanged()
+    {
+        _store.RequestSave();
+        if (!Model.IsInbox)
+            return;
+        ShowTitle();
+        if (Model.IsCollapsed && IsLoaded)
+            ApplyCollapsed(animate: false);   // the pill fits the count
+    }
 
     // What rolls up: the icon grid, or the widget.
     private FrameworkElement Body => IsWidget ? WidgetHost : ItemsArea;
@@ -314,6 +389,7 @@ public partial class FenceWindow : FluentWindow
         }));
 
     private bool _rolling;
+    private bool _settling;
     private Size _rollFrom;
     private Size _rollTo;
 
@@ -352,7 +428,28 @@ public partial class FenceWindow : FluentWindow
     }
 
     // The height this fence will have once any roll animation ends; App stacks fences with it.
-    public double StackHeight => Model.IsCollapsed ? CollapsedHeight : Model.Height;
+    public double StackHeight => Model.IsCollapsed ? CollapsedHeight : OpenHeight;
+    public double PillHeight => CollapsedHeight;
+
+    // Set while the fence is open but shorter than Model.Height, to keep its stack on screen.
+    private double? _shortened;
+
+    private double OpenHeight =>
+        Math.Max(ExpandedMinHeight, Math.Min(Model.Height, HeightLimit?.Invoke(this) ?? double.PositiveInfinity));
+
+    // The stack around an open fence changed: take the height that fits now.
+    public void Refit()
+    {
+        if (!Model.IsCollapsed && !_rolling && Math.Abs(OpenHeight - Height) > 1)
+            ApplyCollapsed(animate: true);
+    }
+
+    // The "New" fence comes back as a pill, not open, the next time something lands in it.
+    public void RollUpAtOnce()
+    {
+        Model.IsCollapsed = true;
+        ApplyCollapsed(animate: false);
+    }
 
     // Window.Top can't be animated smoothly either, so the same trick as the roll animation.
     private static readonly DependencyProperty AnimatedTopProperty = DependencyProperty.Register(
@@ -402,7 +499,8 @@ public partial class FenceWindow : FluentWindow
     {
         var collapsed = Model.IsCollapsed;
         var small = new Size(CollapsedWidth, CollapsedHeight);
-        var target = collapsed ? small : new Size(Model.Width, Model.Height);
+        var target = collapsed ? small : new Size(Model.Width, OpenHeight);
+        _shortened = !collapsed && target.Height < Model.Height ? target.Height : null;
         RollButton.ToolTip = collapsed ? "Expand" : "Roll up";
 
         // Let the size pass the limits while it moves; the final limits are set when it arrives.
@@ -415,10 +513,13 @@ public partial class FenceWindow : FluentWindow
 
         void Finish()
         {
+            // Setting Width resizes the window at once, while Height is still a frame behind.
+            _settling = true;
             _rolling = false;
             BeginAnimation(RollProgressProperty, null);
             Width = target.Width;
             Height = target.Height;
+            _settling = false;
             // Rolled up it has a fixed size; expand it to resize.
             MinWidth = collapsed ? small.Width : ExpandedMinWidth;
             MaxWidth = collapsed ? small.Width : double.PositiveInfinity;
@@ -485,15 +586,8 @@ public partial class FenceWindow : FluentWindow
 
         var paths = (string[])e.Data.GetData(DataFormats.FileDrop);
         foreach (var path in paths)
-        {
-            if (Tiles.Any(t => string.Equals(t.Item.Path, path, StringComparison.OrdinalIgnoreCase)))
-                continue;
-
-            var item = new FenceItem { Path = path };
-            Model.Items.Add(item);
-            Tiles.Add(new ItemTile(item));
-        }
-        _store.RequestSave();
+            AddItem(new FenceItem { Path = path });
+        ItemsDropped?.Invoke(paths);
 
         e.Effects = DragDropEffects.Link;
         e.Handled = true;
@@ -538,10 +632,37 @@ public partial class FenceWindow : FluentWindow
         if (TileOf(sender) is not { } tile)
             return;
 
-        // Removes the tile from this fence only. The file itself is never touched.
-        Model.Items.Remove(tile.Item);
-        Tiles.Remove(tile);
-        _store.RequestSave();
+        RemoveItem(tile.Item.Path);
+        ItemRemoved?.Invoke(tile.Item.Path);
+        ItemsChanged?.Invoke();
+    }
+
+    // "Move to" lists the other fences, top to bottom.
+    private void TileMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var moveTo = ((ContextMenu)sender).Items.OfType<MenuItem>().First(i => (string?)i.Tag == "MoveTo");
+        moveTo.Items.Clear();
+        if (TileOf(sender) is { } tile)
+        {
+            var others = Application.Current.Windows.OfType<FenceWindow>()
+                .Where(f => f != this && f.IsIconFence && !f.Model.IsInbox)
+                .OrderBy(f => f.Top);
+            foreach (var other in others)
+            {
+                // A TextBlock, because a plain string header would eat underscores as shortcut keys.
+                var item = new MenuItem { Header = new System.Windows.Controls.TextBlock { Text = other.Model.Title } };
+                item.Click += (_, _) => MoveTile(tile, other);
+                moveTo.Items.Add(item);
+            }
+        }
+        moveTo.Visibility = moveTo.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MoveTile(ItemTile tile, FenceWindow target)
+    {
+        RemoveItem(tile.Item.Path);
+        target.AddItem(tile.Item);
+        ItemsChanged?.Invoke();
     }
 
     // The menu is built in code and opened from TitleBarHook.
@@ -561,7 +682,7 @@ public partial class FenceWindow : FluentWindow
         menu.Items.Add(colour);
         menu.Items.Add(new System.Windows.Controls.Separator());
         menu.Items.Add(Item("New fence", NewFence_Click));
-        menu.Items.Add(Item(IsWidget ? "Delete widget" : "Delete fence", Delete_Click));
+        menu.Items.Add(Item(IsWidget ? "Delete widget" : Model.IsInbox ? "Clear all" : "Delete fence", Delete_Click));
         return menu;
     }
 
@@ -603,7 +724,7 @@ public partial class FenceWindow : FluentWindow
 
         Model.Title = title;
         Title = title;
-        TitleText.Text = title;
+        ShowTitle();
         _store.RequestSave();
         if (Model.IsCollapsed)
             ApplyCollapsed(animate: false);   // the pill fits the new title
@@ -664,7 +785,10 @@ public partial class FenceWindow : FluentWindow
         // Only the fence goes. Shortcuts and files on the desktop are never touched.
         var question = IsWidget
             ? $"Delete widget '{Model.Title}'?"
-            : $"Delete fence '{Model.Title}'?\n\nThe shortcuts stay on your desktop; only the fence is removed.";
+            : Model.IsInbox
+                ? $"Clear '{Model.Title}'?\n\nIts icons stay on your desktop, but won't be added to a fence again."
+                : $"Delete fence '{Model.Title}'?\n\nThe shortcuts stay on your desktop; only the fence is removed."
+                  + (_store.Settings.AddNewIcons ? "\nThe ones on your desktop go to the New fence." : "");
         var answer = System.Windows.MessageBox.Show(question,
             "Desk Fences", System.Windows.MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer == System.Windows.MessageBoxResult.Yes)

@@ -15,5 +15,7 @@ public class FenceModel
     // FenceKinds.Icons for a normal fence, otherwise a widget (older fences.json files have no
     // Kind, so they load as Icons).
     public string Kind { get; set; } = FenceKinds.Icons;
+    // The "New" fence: holds new desktop icons nobody could place, and hides itself while empty.
+    public bool IsInbox { get; set; }
     public string? Notes { get; set; }   // text of a Notes widget
 }

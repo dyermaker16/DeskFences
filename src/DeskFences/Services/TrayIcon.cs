@@ -21,14 +21,17 @@ public sealed class TrayIcon : IDisposable
     public event Action<bool>? DoubleClickDesktopChanged;
     public event Action<string>? ThemeChanged;
     public event Action<bool>? OneFenceOpenChanged;
+    public event Action<bool>? AddNewIconsChanged;
+    public event Action? BringBackRemovedClicked;
+    public event Action<LayoutBackup>? RestoreClicked;
 
-    public TrayIcon(bool startWithWindows, bool doubleClickDesktop, string theme, bool oneFenceOpen)
+    public TrayIcon(AppSettings settings)
     {
         // One checked item at a time, like radio buttons.
         var themeMenu = new WinForms.ToolStripMenuItem("Theme");
         foreach (var name in App.ThemeNames)
         {
-            var item = new WinForms.ToolStripMenuItem(name) { Checked = name == theme };
+            var item = new WinForms.ToolStripMenuItem(name) { Checked = name == settings.Theme };
             item.Click += (_, _) =>
             {
                 foreach (WinForms.ToolStripMenuItem other in themeMenu.DropDownItems)
@@ -44,23 +47,38 @@ public sealed class TrayIcon : IDisposable
         var doubleClickItem = new WinForms.ToolStripMenuItem("Double-click desktop hides fences")
         {
             CheckOnClick = true,
-            Checked = doubleClickDesktop
+            Checked = settings.DoubleClickDesktopToggles
         };
         doubleClickItem.CheckedChanged += (_, _) => DoubleClickDesktopChanged?.Invoke(doubleClickItem.Checked);
 
         var oneOpenItem = new WinForms.ToolStripMenuItem("One fence open at a time")
         {
             CheckOnClick = true,
-            Checked = oneFenceOpen
+            Checked = settings.OneFenceOpen
         };
         oneOpenItem.CheckedChanged += (_, _) => OneFenceOpenChanged?.Invoke(oneOpenItem.Checked);
 
         _startupItem = new WinForms.ToolStripMenuItem("Start with Windows")
         {
             CheckOnClick = true,
-            Checked = startWithWindows
+            Checked = settings.StartWithWindows
         };
         _startupItem.CheckedChanged += (_, _) => StartWithWindowsChanged?.Invoke(_startupItem.Checked);
+
+        var addNewItem = new WinForms.ToolStripMenuItem("Add new desktop icons to fences")
+        {
+            CheckOnClick = true,
+            Checked = settings.AddNewIcons
+        };
+        addNewItem.CheckedChanged += (_, _) => AddNewIconsChanged?.Invoke(addNewItem.Checked);
+
+        var bringBackItem = new WinForms.ToolStripMenuItem("Bring back removed icons");
+        bringBackItem.Click += (_, _) => BringBackRemovedClicked?.Invoke();
+
+        // Filled each time it opens. The placeholder makes WinForms draw the submenu arrow.
+        var restoreMenu = new WinForms.ToolStripMenuItem("Restore layout");
+        restoreMenu.DropDownItems.Add("-");
+        restoreMenu.DropDownOpening += (_, _) => FillRestoreMenu(restoreMenu);
 
         var widgetMenu = new WinForms.ToolStripMenuItem("New widget");
         foreach (var (kind, title, _, _) in FenceKinds.Widgets)
@@ -72,8 +90,11 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add(_toggleItem);
         menu.Items.Add(doubleClickItem);
         menu.Items.Add(oneOpenItem);
+        menu.Items.Add(addNewItem);
+        menu.Items.Add(bringBackItem);
         menu.Items.Add(themeMenu);
         menu.Items.Add(_startupItem);
+        menu.Items.Add(restoreMenu);
         menu.Items.Add("Open settings folder", null, (_, _) =>
         {
             Directory.CreateDirectory(SettingsStore.Folder);
@@ -81,6 +102,8 @@ public sealed class TrayIcon : IDisposable
         });
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Quit", null, (_, _) => QuitClicked?.Invoke());
+
+        menu.Opening += (_, _) => bringBackItem.Enabled = settings.AddNewIcons && settings.IgnoredPaths.Count > 0;
 
         _icon = new WinForms.NotifyIcon
         {
@@ -90,6 +113,15 @@ public sealed class TrayIcon : IDisposable
             Visible = true
         };
         _icon.DoubleClick += (_, _) => ToggleFencesClicked?.Invoke();
+    }
+
+    private void FillRestoreMenu(WinForms.ToolStripMenuItem menu)
+    {
+        menu.DropDownItems.Clear();
+        foreach (var backup in LayoutBackups.List())
+            menu.DropDownItems.Add(backup.Describe(), null, (_, _) => RestoreClicked?.Invoke(backup));
+        if (menu.DropDownItems.Count == 0)
+            menu.DropDownItems.Add(new WinForms.ToolStripMenuItem("No backups yet") { Enabled = false });
     }
 
     // The small-size frame of the app icon (the .ico has a simpler drawing for 16-24 px),

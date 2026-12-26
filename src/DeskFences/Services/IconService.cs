@@ -23,6 +23,9 @@ public static class IconService
         return icon;
     }
 
+    // Next time, ask Windows again (the file came back or was replaced).
+    public static void Forget(string path) => Cache.Remove(path);
+
     private static ImageSource? LoadIcon(string path)
     {
         var info = new Win32.SHFILEINFO();

@@ -86,10 +86,12 @@
                                 <SolidColorBrush Color="#00FFFFFF" />
                             </Border.Background>
                             <Border.ContextMenu>
-                                <ContextMenu>
+                                <ContextMenu Opened="TileMenu_Opened">
                                     <MenuItem Header="Open" Click="Tile_Open_Click" />
                                     <MenuItem Header="Open file location" Click="Tile_OpenLocation_Click" />
                                     <Separator />
+                                    <!-- Filled by TileMenu_Opened with the other fences. -->
+                                    <MenuItem Header="Move to" Tag="MoveTo" />
                                     <MenuItem Header="Remove from fence" Click="Tile_Remove_Click" />
                                 </ContextMenu>
                             </Border.ContextMenu>

@@ -8,7 +8,7 @@ namespace DeskFences.Services;
 // Loads and saves %AppData%\DeskFences\fences.json. Call from the UI thread.
 public sealed class SettingsStore
 {
-    public static readonly string Folder = Path.Combine(
+    public static readonly string Folder = TestMode.DataFolder ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskFences");
     private static readonly string FilePath = Path.Combine(Folder, "fences.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
@@ -90,6 +90,7 @@ public sealed class SettingsStore
             // Write to a temp file first, so a crash mid-write can't corrupt fences.json.
             var tmp = FilePath + ".tmp";
             Retry(() => File.WriteAllText(tmp, json));
+            LayoutBackups.KeepDaily(FilePath);
             Retry(() => File.Move(tmp, FilePath, overwrite: true));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -97,6 +98,14 @@ public sealed class SettingsStore
             // The next change saves again; never crash the app over it.
             CrashLog.Write(ex, "could not save fences.json");
         }
+    }
+
+    // Keeps a copy of the current layout before something changes a lot of it.
+    public void Backup(string reason)
+    {
+        SaveNow();
+        if (!_readOnly)
+            LayoutBackups.Keep(FilePath, reason);
     }
 
     private static void Retry(Action action) => Retry(() => { action(); return true; });

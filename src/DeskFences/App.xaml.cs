@@ -18,6 +18,7 @@ public partial class App : Application
     private SettingsStore? _store;
     private TrayIcon? _tray;
     private DesktopDoubleClick? _desktopClick;
+    private DesktopWatcher? _desktop;
     private ResourceDictionary? _theme;
 
     // Files in Themes/. The first one is the default.
@@ -28,7 +29,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        _mutex = new Mutex(true, "DeskFences.SingleInstance", out var isNew);
+        _mutex = new Mutex(true, "DeskFences.SingleInstance" + TestMode.InstanceSuffix, out var isNew);
         if (!isNew)
         {
             // Already running: ask that copy to show its fences, then quit.
@@ -68,8 +69,10 @@ public partial class App : Application
         foreach (var model in _store.Settings.Fences)
             OpenFence(model);
 
-        _tray = new TrayIcon(_store.Settings.StartWithWindows, _store.Settings.DoubleClickDesktopToggles,
-            _store.Settings.Theme, _store.Settings.OneFenceOpen);
+        _tray = new TrayIcon(_store.Settings);
+        _tray.AddNewIconsChanged += SetAddNewIcons;
+        _tray.BringBackRemovedClicked += BringBackRemoved;
+        _tray.RestoreClicked += RestoreLayout;
         _tray.OneFenceOpenChanged += SetOneFenceOpen;
         _tray.ThemeChanged += SetTheme;
         _tray.NewFenceClicked += NewFence;
@@ -83,13 +86,18 @@ public partial class App : Application
         if (_store.Settings.DoubleClickDesktopToggles)
             _desktopClick.Start();
 
+        _desktop = new DesktopWatcher();
+        _desktop.Changed += SyncDesktop;
+        _desktop.Start();
+        _desktop.LookAgainSoon();   // whatever changed while the app was closed
+
         // A second launch sets this event (see the top of OnStartup).
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent,
             (_, _) => Dispatcher.BeginInvoke(ShowFromSecondLaunch), null, Timeout.Infinite, executeOnlyOnce: false);
     }
 
-    private const string ShowEventName = "DeskFences.ShowFences";
+    private static readonly string ShowEventName = "DeskFences.ShowFences" + TestMode.InstanceSuffix;
     private EventWaitHandle? _showEvent;
     private RegisteredWaitHandle? _showWait;
 
@@ -109,6 +117,7 @@ public partial class App : Application
     {
         _showWait?.Unregister(null);
         _showEvent?.Dispose();
+        _desktop?.Dispose();
         _store?.SaveNow();
         _desktopClick?.Dispose();
         _tray?.Dispose();
@@ -121,9 +130,184 @@ public partial class App : Application
         window.NewFenceRequested += NewFence;
         window.DeleteRequested += DeleteFence;
         window.RolledByUser += OnFenceRolled;
+        window.HeightLimit = OpenHeightLimit;
+        window.ItemsChanged += UpdateInbox;
+        window.ItemRemoved += Ignore;
+        window.ItemsDropped += paths => OnItemsDropped(window, paths);
         _fences.Add(window);
-        window.Show();
+        if (_fencesVisible && window.HasSomethingToShow)
+            window.Show();
     }
+
+    private FenceWindow? Inbox => _fences.FirstOrDefault(f => f.Model.IsInbox);
+
+    // Compares the desktop with the fences. A new icon goes to the fence it clearly belongs to,
+    // the rest to the "New" fence. Only paths are stored: files are never moved.
+    private void SyncDesktop(IReadOnlyList<(string From, string To)> renames)
+    {
+        var settings = _store!.Settings;
+        var items = settings.Fences.SelectMany(f => f.Items).ToList();
+
+        // Renamed on the desktop: the icon keeps its place.
+        foreach (var (from, to) in renames)
+        {
+            foreach (var item in items.Where(i => SamePath(i.Path, from) && !Exists(from)))
+                item.Path = to;
+            if (settings.IgnoredPaths.RemoveAll(p => SamePath(p, from)) > 0)
+                settings.IgnoredPaths.Add(to);
+        }
+
+        if (settings.AddNewIcons)
+        {
+            var known = new HashSet<string>(items.Select(i => i.Path).Concat(settings.IgnoredPaths),
+                StringComparer.OrdinalIgnoreCase);
+            var fresh = DesktopWatcher.Items().Where(p => !known.Contains(p)).ToList();
+            if (fresh.Count > 0)
+            {
+                _store.Backup(LayoutBackups.BeforeNewIcons);
+                Place(fresh, items);
+            }
+        }
+
+        foreach (var fence in _fences.Where(f => f.IsIconFence))
+            fence.RefreshTiles();
+        UpdateInbox();
+        _store.RequestSave();
+    }
+
+    private void Place(List<string> fresh, List<FenceItem> items)
+    {
+        // Same file name as an icon that went missing: it moved (e.g. OneDrive moved the Desktop folder).
+        foreach (var path in fresh.ToList())
+        {
+            var moved = items.FirstOrDefault(i => SameName(i.Path, path) && !Exists(i.Path));
+            if (moved == null)
+                continue;
+            moved.Path = path;
+            fresh.Remove(path);
+        }
+
+        var placed = _store!.Settings.Fences
+            .Where(f => f.Kind == FenceKinds.Icons && !f.IsInbox)
+            .SelectMany(f => f.Items.Select(i => new FencePlacer.Placed(i.Path, ShortcutResolver.Resolve(i.Path), f.Id)))
+            .ToList();
+        foreach (var path in fresh)
+        {
+            var guess = FencePlacer.Guess(path, ShortcutResolver.Resolve(path), placed);
+            var fence = _fences.FirstOrDefault(f => f.Model.Id == guess) ?? Inbox ?? CreateInbox();
+            fence.AddItem(new FenceItem { Path = path });
+        }
+    }
+
+    private FenceWindow CreateInbox()
+    {
+        var model = new FenceModel { Title = "New", IsInbox = true, IsCollapsed = true };
+        // Under the other fences: the leftmost column is where they are stacked.
+        var column = Column(_fences.Where(f => f.IsIconFence).MinBy(f => f.Left));
+        if (column.Count > 0)
+        {
+            model.Left = column[0].Left;
+            model.Width = column[0].Model.Width;
+            model.Top = column[^1].Top + column[^1].StackHeight + StackGap;
+        }
+        _store!.Settings.Fences.Add(model);
+        OpenFence(model);   // empty for now, so it isn't shown yet
+        return Inbox!;
+    }
+
+    // Shows the "New" fence when it has icons, hides it when it's empty, and closes the gap.
+    private void UpdateInbox()
+    {
+        if (Inbox is not { } inbox)
+            return;
+        var show = _fencesVisible && inbox.HasSomethingToShow;
+        if (show == inbox.IsVisible)
+            return;
+
+        if (show)
+        {
+            inbox.Show();
+        }
+        else
+        {
+            inbox.Hide();
+            if (!inbox.HasSomethingToShow)
+                inbox.RollUpAtOnce();
+        }
+        if (_store!.Settings.OneFenceOpen
+            && _fences.Where(f => f != inbox && f.IsIconFence && SameColumn(f, inbox)).MinBy(f => f.Top) is { } top)
+        {
+            foreach (var fence in Column(top))
+                fence.Refit();
+            Restack(top);
+        }
+    }
+
+    private void OnItemsDropped(FenceWindow window, IReadOnlyList<string> paths)
+    {
+        _store!.Settings.IgnoredPaths.RemoveAll(p => paths.Contains(p, StringComparer.OrdinalIgnoreCase));
+        if (!window.Model.IsInbox)
+        {
+            foreach (var path in paths)
+                Inbox?.RemoveItem(path);
+        }
+        UpdateInbox();
+        _store.RequestSave();
+    }
+
+    // Taken out by the user: still on the desktop, but not to be added again. Unless another fence has it.
+    private void Ignore(string path)
+    {
+        var settings = _store!.Settings;
+        if (DesktopWatcher.IsDesktopItem(path)
+            && !settings.Fences.Any(f => f.Items.Any(i => SamePath(i.Path, path)))
+            && !settings.IgnoredPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+            settings.IgnoredPaths.Add(path);
+    }
+
+    private void SetAddNewIcons(bool enabled)
+    {
+        _store!.Settings.AddNewIcons = enabled;
+        _store.RequestSave();
+        _desktop!.LookAgainSoon();
+    }
+
+    private void BringBackRemoved()
+    {
+        _store!.Settings.IgnoredPaths.Clear();
+        _store.RequestSave();
+        _desktop!.LookAgainSoon();
+    }
+
+    private void RestoreLayout(LayoutBackup backup)
+    {
+        var answer = System.Windows.MessageBox.Show(
+            $"Go back to this layout?\n\n{backup.Describe()}\n\nThe current one is backed up first.",
+            "Desk Fences", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        _store!.Backup(LayoutBackups.BeforeRestore);
+        foreach (var fence in _fences.ToList())
+            fence.Close();
+        _fences.Clear();
+        // Only the layout comes back; the theme and the tray options stay as they are.
+        _store.Settings.Fences = backup.Settings.Fences;
+        _store.Settings.IgnoredPaths = backup.Settings.IgnoredPaths;
+        _store.SaveNow();
+        if (!_fencesVisible)
+        {
+            _fencesVisible = true;
+            _tray!.SetFencesVisible(true);
+        }
+        foreach (var model in _store.Settings.Fences)
+            OpenFence(model);
+        _desktop!.LookAgainSoon();
+    }
+
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+    private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private static bool SameName(string a, string b) => SamePath(Path.GetFileName(a), Path.GetFileName(b));
 
     private const double StackGap = 12;          // space between stacked fences
     private const double ColumnTolerance = 12;   // fences whose left edges are this close share a column
@@ -148,16 +332,38 @@ public partial class App : Application
 
     private void Restack(FenceWindow member)
     {
-        var column = _fences
-            .Where(f => f.IsIconFence && f.IsVisible && Math.Abs(f.Left - member.Left) <= ColumnTolerance)
-            .OrderBy(f => f.Top)
-            .ToList();
+        var column = Column(member);
+        if (column.Count == 0)
+            return;
         var y = column[0].Top;
         foreach (var fence in column)
         {
             fence.MoveTo(y);
             y += fence.StackHeight + StackGap;
         }
+    }
+
+    // The icon fences stacked with this one, top to bottom.
+    private List<FenceWindow> Column(FenceWindow? member) => member == null
+        ? new()
+        : _fences.Where(f => f.IsIconFence && f.IsVisible && SameColumn(f, member)).OrderBy(f => f.Top).ToList();
+
+    private static bool SameColumn(FenceWindow a, FenceWindow b) => Math.Abs(a.Left - b.Left) <= ColumnTolerance;
+
+    // With one fence open at a time, the open one leaves room for the pills in its column, so the
+    // last one doesn't end up under the taskbar.
+    private double OpenHeightLimit(FenceWindow fence)
+    {
+        var area = SystemParameters.WorkArea;
+        if (!_store!.Settings.OneFenceOpen || !fence.IsIconFence
+            || fence.Left < area.Left || fence.Left > area.Right || fence.Top < area.Top || fence.Top > area.Bottom)
+            return double.PositiveInfinity;
+
+        var column = Column(fence);
+        if (column.Count == 0)
+            return double.PositiveInfinity;
+        var others = column.Where(f => f != fence).Sum(f => f.PillHeight + StackGap);
+        return area.Bottom - StackGap - column[0].Top - others;
     }
 
     private void SetOneFenceOpen(bool enabled)
@@ -168,10 +374,17 @@ public partial class App : Application
 
     private void DeleteFence(FenceWindow window)
     {
+        _store!.Backup(LayoutBackups.BeforeDelete);
         _fences.Remove(window);
-        _store!.Settings.Fences.Remove(window.Model);
+        _store.Settings.Fences.Remove(window.Model);
+        if (window.Model.IsInbox)
+        {
+            foreach (var item in window.Model.Items)
+                Ignore(item.Path);
+        }
         _store.SaveNow();
         window.Close();
+        _desktop!.LookAgainSoon();
     }
 
     private void NewFence() => AddFence(new FenceModel { Title = "New fence" });
@@ -203,12 +416,14 @@ public partial class App : Application
         _fencesVisible = !_fencesVisible;
         foreach (var window in _fences)
         {
-            if (_fencesVisible)
+            if (_fencesVisible && window.HasSomethingToShow)
                 window.Show();
             else
                 window.Hide();
         }
         _tray?.SetFencesVisible(_fencesVisible);
+        if (_fencesVisible)
+            _desktop?.LookAgainSoon();
     }
 
     // A desktop widget should not vanish over one bad message: write the error to

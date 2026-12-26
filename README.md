@@ -11,7 +11,13 @@ window, and blur the wallpaper behind them.
 ## Features
 
 - **Drag shortcuts onto a fence.** The original file stays where it is; a fence only stores the path.
-  Real Windows icons, double-click to open, right-click for *Open file location* or *Remove from fence*.
+  Real Windows icons, double-click to open, right-click for *Open file location*, *Move to* or *Remove from fence*.
+- **New desktop icons add themselves.** An icon goes to the fence it clearly belongs to (Steam links,
+  emulators, programs in the same folder as others there); the rest wait in a small *New* fence that
+  only shows when it has something. Right-click > *Move to* sends one to another fence. Icons you
+  remove stay removed (the tray can bring them back). Can be switched off in the tray.
+- **Layout backups:** one per day, plus one before new icons, deleting a fence or a restore. Tray >
+  *Restore layout*.
 - **Stays on the desktop.** Behind all windows, never in Alt+Tab or the taskbar, survives Win+D and
   an Explorer restart.
 - **Double-click the empty desktop** to hide or show all fences. Double-clicking an icon still opens it.
@@ -43,6 +49,9 @@ Tip: to see only the fences, hide the normal desktop icons (right-click the desk
 dotnet build src/DeskFences
 dotnet run --project src/DeskFences
 ```
+
+Debug builds can run on a made-up desktop next to your real one: set `DESKFENCES_TEST_DATA` (settings
+folder) and `DESKFENCES_TEST_DESKTOP` (desktop folder) first.
 
 Release build (one `DeskFences.exe` in `publish/`):
 

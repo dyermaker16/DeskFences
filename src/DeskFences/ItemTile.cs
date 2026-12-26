@@ -11,6 +11,7 @@ public class ItemTile
     public ItemTile(FenceItem item)
     {
         Item = item;
+        _path = item.Path;
         IsMissing = !File.Exists(item.Path) && !Directory.Exists(item.Path);
         Name = Directory.Exists(item.Path)
             ? Path.GetFileName(item.Path.TrimEnd('\\'))
@@ -22,6 +23,12 @@ public class ItemTile
     public string Name { get; }
     public bool IsMissing { get; }
     public ImageSource? Icon { get; }
+
+    // False when the file appeared, went away or was repointed since this tile was made.
+    public bool IsUpToDate =>
+        _path == Item.Path && IsMissing == (!File.Exists(_path) && !Directory.Exists(_path));
+
+    private readonly string _path;
 
     // Screen readers name each tile with this (otherwise they read the class name).
     public override string ToString() => Name;
