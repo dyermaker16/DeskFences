@@ -16,8 +16,6 @@ public sealed class LineGraph : FrameworkElement
         nameof(SecondStroke), typeof(Brush), typeof(LineGraph),
         new FrameworkPropertyMetadata(Brushes.LightBlue, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    private static readonly Pen GridPen = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)), 1));
-
     private History? _first;
     private History? _second;
     private double _maximum = 100;
@@ -48,13 +46,6 @@ public sealed class LineGraph : FrameworkElement
         var height = ActualHeight;
         if (width <= 0 || height <= 0)
             return;
-
-        // Faint quarter lines, like a HUD grid.
-        for (var i = 1; i < 4; i++)
-        {
-            var y = Math.Round(height * i / 4) + 0.5;
-            dc.DrawLine(GridPen, new Point(0, y), new Point(width, y));
-        }
 
         if (_first != null)
             DrawSeries(dc, _first, Stroke, width, height, fill: true);
@@ -100,12 +91,6 @@ public sealed class LineGraph : FrameworkElement
                 ctx.LineTo(PointAt(i), isStroked: true, isSmoothJoin: true);
         }
         line.Freeze();
-        dc.DrawGeometry(null, new Pen(stroke, 1.5) { LineJoin = PenLineJoin.Round }, line);
-    }
-
-    private static Pen Frozen(Pen pen)
-    {
-        pen.Freeze();
-        return pen;
+        dc.DrawGeometry(null, new Pen(stroke, 2) { LineJoin = PenLineJoin.Round }, line);
     }
 }

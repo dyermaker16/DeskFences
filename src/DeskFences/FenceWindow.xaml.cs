@@ -8,6 +8,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using DeskFences.Glass;
 using DeskFences.Models;
 using DeskFences.Native;
 using DeskFences.Services;
@@ -82,7 +83,12 @@ public partial class FenceWindow : FluentWindow
             DesktopAttach.Attach(this);
             HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(MoveHook);
             KeepBlurWhenInactive();
+            LiquidGlass.Changed += OnGlassChanged;
+            OnGlassChanged();
         };
+        Closed += (_, _) => LiquidGlass.Changed -= OnGlassChanged;
+        LocationChanged += (_, _) => DrawGlassSoon();
+        SizeChanged += (_, _) => DrawGlassSoon();
 
         // WPF-UI's TitleBar adds its own hook when it loads, and shows the system menu on a
         // right-click. Hooks run newest first, so add ours after it to get those clicks first.
@@ -107,6 +113,7 @@ public partial class FenceWindow : FluentWindow
             if (Model.IsCollapsed || _rolling || _settling)
                 return;
             Model.Width = Width;
+            FitTiles();
             // Opened shorter than usual to fit the screen: that isn't the height the user chose.
             if (_shortened == null || Math.Abs(Height - _shortened.Value) > 1)
             {
@@ -146,7 +153,13 @@ public partial class FenceWindow : FluentWindow
 
     private void ShowTitle()
     {
-        TitleText.Text = Model.IsInbox ? $"{Model.Title}  ·  {Tiles.Count}" : Model.Title;
+        TitleText.Inlines.Clear();
+        TitleText.Inlines.Add(Model.Title);
+        if (IsWidget)
+            return;
+        var count = new System.Windows.Documents.Run($"  {Tiles.Count}") { FontWeight = FontWeights.Normal };
+        count.Foreground = new SolidColorBrush(Color.FromArgb(0xA8, 0xFF, 0xFF, 0xFF));
+        TitleText.Inlines.Add(count);
     }
 
     // Matches the tiles to the model and to what is on disk now. An icon deleted from the desktop is
@@ -200,11 +213,86 @@ public partial class FenceWindow : FluentWindow
     private void AfterItemsChanged()
     {
         _store.RequestSave();
-        if (!Model.IsInbox)
-            return;
         ShowTitle();
-        if (Model.IsCollapsed && IsLoaded)
+        if (!IsLoaded)
+            return;
+        if (Model.IsCollapsed)
             ApplyCollapsed(animate: false);   // the pill fits the count
+        else
+            Refit();                          // a row more or less
+    }
+
+    // Icons sit in equal cells: as many columns as fit, spread over the whole width.
+    private const double TileMinWidth = 84;
+    private const double TileHeight = 100;    // 52 px icon and two lines of text
+    private const double TilesMargin = 12;    // around the grid, same as in the XAML
+
+    private System.Windows.Controls.WrapPanel? _tilePanel;
+
+    private double TilesWidth => Math.Max(TileMinWidth, Model.Width - 2 * TilesMargin);
+    private int Columns => Math.Max(1, (int)(TilesWidth / TileMinWidth));
+
+    // The height that shows every row and nothing more.
+    private double FullHeight => !IsIconFence || Tiles.Count == 0
+        ? Model.Height
+        : TitleBarHeight + (Tiles.Count + Columns - 1) / Columns * TileHeight + TilesMargin;
+
+    private void TilePanel_Loaded(object sender, RoutedEventArgs e)
+    {
+        _tilePanel = (System.Windows.Controls.WrapPanel)sender;
+        FitTiles();
+    }
+
+    // Uses the open width even while rolling, so the icons don't jump around.
+    private void FitTiles()
+    {
+        TileList.Width = TilesWidth;
+        if (_tilePanel == null)
+            return;
+        _tilePanel.ItemWidth = Math.Floor(TilesWidth / Columns);
+        _tilePanel.ItemHeight = TileHeight;
+    }
+
+    private const double GlassCorner = 22;
+    private bool _glassWaiting;
+
+    // The theme, the glass level or the wallpaper changed.
+    private void OnGlassChanged()
+    {
+        var glass = LiquidGlass.IsActive;
+        GlassImage.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
+        ThemeLayer.Visibility = glass ? Visibility.Collapsed : Visibility.Visible;
+        TintLayer.CornerRadius = new CornerRadius(glass ? GlassCorner : 0);
+        // The pane has its own corners. A shadow would still follow the window's square ones.
+        WindowCornerPreference = glass ? WindowCornerPreference.DoNotRound : WindowCornerPreference.Round;
+        var shadow = glass ? 1u : 0u;   // 1 = never, 0 = as usual
+        Win32.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,
+            Win32.DWMWA_NCRENDERING_POLICY, ref shadow, sizeof(uint));
+        if (glass)
+            DrawGlass();
+        else
+            GlassImage.Source = null;
+    }
+
+    // A roll changes width and height in turn, so draw once, just before the frame is shown.
+    private void DrawGlassSoon()
+    {
+        if (!LiquidGlass.IsActive || _glassWaiting)
+            return;
+        _glassWaiting = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        {
+            _glassWaiting = false;
+            DrawGlass();
+        });
+    }
+
+    private void DrawGlass()
+    {
+        if (!LiquidGlass.IsActive || !Win32.GetWindowRect(new WindowInteropHelper(this).Handle, out var r))
+            return;
+        GlassImage.Source = LiquidGlass.Render(new Int32Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top),
+            VisualTreeHelper.GetDpi(this).DpiScaleX, GlassCorner);
     }
 
     // What rolls up: the icon grid, or the widget.
@@ -315,6 +403,7 @@ public partial class FenceWindow : FluentWindow
     private const double SnapGrid = 10;
     private const double SnapDistance = 12;
     private Rect _moveStart;
+    private double _heightBefore;
 
     // Snaps after a move, not after a resize (snapping the position then would shift the far edge).
     private IntPtr MoveHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -322,6 +411,7 @@ public partial class FenceWindow : FluentWindow
         if (msg == Win32.WM_ENTERSIZEMOVE)
         {
             _moveStart = new Rect(Left, Top, ActualWidth, ActualHeight);
+            _heightBefore = Model.Height;
         }
         else if (msg == Win32.WM_EXITSIZEMOVE)
         {
@@ -329,6 +419,13 @@ public partial class FenceWindow : FluentWindow
             var resized = ActualWidth != _moveStart.Width || ActualHeight != _moveStart.Height;
             if (moved && !resized)
                 Snap();
+            else if (resized && IsIconFence && !Model.IsCollapsed)
+            {
+                // Tall enough for every icon: keep the height chosen earlier, as room for new rows.
+                if (ActualHeight >= FullHeight - 1)
+                    Model.Height = Math.Max(Model.Height, _heightBefore);
+                Refit();
+            }
         }
         return IntPtr.Zero;
     }
@@ -435,7 +532,7 @@ public partial class FenceWindow : FluentWindow
     private double? _shortened;
 
     private double OpenHeight =>
-        Math.Max(ExpandedMinHeight, Math.Min(Model.Height, HeightLimit?.Invoke(this) ?? double.PositiveInfinity));
+        Math.Max(ExpandedMinHeight, Math.Min(Math.Min(Model.Height, FullHeight), HeightLimit?.Invoke(this) ?? double.PositiveInfinity));
 
     // The stack around an open fence changed: take the height that fits now.
     public void Refit()

@@ -16,7 +16,7 @@ public sealed class NotesWidget : TextBox
         Background = Brushes.Transparent;
         BorderThickness = new Thickness(0);
         Padding = new Thickness(0);
-        FontSize = 14;
+        FontSize = 18;
         AcceptsReturn = true;
         AcceptsTab = true;
         TextWrapping = TextWrapping.Wrap;

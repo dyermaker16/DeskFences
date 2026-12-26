@@ -34,8 +34,6 @@ public sealed class SystemMonitor
 
     public ulong MemoryUsed { get; private set; }
     public ulong MemoryTotal { get; private set; }
-    public ulong CommitUsed { get; private set; }
-    public ulong CommitTotal { get; private set; }
     public IReadOnlyList<DriveSample> Drives { get; private set; } = Array.Empty<DriveSample>();
 
     public event Action? Updated;
@@ -102,8 +100,6 @@ public sealed class SystemMonitor
 
         MemoryTotal = status.ullTotalPhys;
         MemoryUsed = status.ullTotalPhys - status.ullAvailPhys;
-        CommitTotal = status.ullTotalPageFile;
-        CommitUsed = status.ullTotalPageFile - status.ullAvailPageFile;
         Memory.Add(100.0 * MemoryUsed / MemoryTotal);
     }
 

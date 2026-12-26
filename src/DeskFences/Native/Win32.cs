@@ -24,6 +24,7 @@ internal static class Win32
 
     internal const uint SHGFI_SYSICONINDEX = 0x4000;
     internal const int SHIL_EXTRALARGE = 2;          // 48x48
+    internal const int SHIL_JUMBO = 4;               // 256x256
     internal const int ILD_TRANSPARENT = 1;
     internal static readonly Guid IID_IImageList = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
 
@@ -88,6 +89,7 @@ internal static class Win32
     internal const int WM_NCACTIVATE = 0x0086;
     internal const int DWMWA_BORDER_COLOR = 34;          // Windows 11
     internal const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
+    internal const int DWMWA_NCRENDERING_POLICY = 2;     // the window shadow
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern IntPtr DefWindowProc(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -95,6 +97,20 @@ internal static class Win32
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool IsIconic(IntPtr hWnd);   // minimized
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    internal static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
 
     [DllImport("dwmapi.dll")]
     internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);

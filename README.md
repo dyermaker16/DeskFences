@@ -24,14 +24,22 @@ window, and blur the wallpaper behind them.
 - **Roll up** a fence to just its title with the chevron button.
 - **Per-fence menu** (right-click the title): rename, colour, new fence, delete. Double-click the title
   to rename.
-- **Themes:** *Clean* (Windows 11), *Glass* (glassmorphism: frosted sheen and a bright top-left
-  edge) and *Terminal* (green monospace), switchable live from the tray.
+- **Themes:** *Liquid* (thick dark glass in the style of recent iOS), *Glass* (glassmorphism: frosted
+  sheen and a bright top-left edge), *Clean* (Windows 11) and *Terminal* (green monospace),
+  switchable live from the tray.
+- **Liquid glass that really bends light:** the edge of each fence refracts your wallpaper and splits
+  it into colours, icons share one rounded shape, and bars and graphs take their colour from the
+  wallpaper. Choose *Clearer*, *Balanced* or *Darker* in the tray; the glass always stays dark enough
+  to read. It uses the wallpaper file, never a screen capture. With an animated, tiled or spanned
+  wallpaper it falls back to Windows' own blur.
+- **Fits its icons:** icons sit in an even grid and an open fence is as tall as its rows, up to the
+  height you give it.
 - **Always blurred**, not only while you click a fence.
 - **System widgets** in the same glass style, so you don't need Rainmeter for the basics: *CPU*,
-  *Memory* (with swap), *Network* (in and out), *Drives* (a bar per drive) and *Notes*. Each one is
+  *Memory*, *Network* (in and out), *Drives* (a bar per drive) and *Notes*. Each one is
   a small fence: drag, snap, roll up, rename, colour. One-minute graphs, about 0.1% CPU.
 - **Snaps** to other fences' edges and to a 10 px grid when you move it.
-- **Tray icon:** new fence, new widget, hide/show all, theme, start with Windows, open the settings folder, quit.
+- **Tray icon:** new fence, new widget, hide/show all, theme, glass level, start with Windows, open the settings folder, quit.
 - Everything is saved to `%AppData%\DeskFences\fences.json` (written atomically, so a crash can't
   corrupt it). Sharp on every monitor (per-monitor DPI aware).
 

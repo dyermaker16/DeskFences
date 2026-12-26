@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using DeskFences.Glass;
 using DeskFences.Models;
 using DeskFences.Services;
 
@@ -22,7 +23,7 @@ public partial class App : Application
     private ResourceDictionary? _theme;
 
     // Files in Themes/. The first one is the default.
-    public static readonly string[] ThemeNames = { "Clean", "Glass", "Terminal" };
+    public static readonly string[] ThemeNames = { "Clean", "Glass", "Liquid", "Terminal" };
     private readonly List<FenceWindow> _fences = new();
     private readonly SystemMonitor _monitor = new();   // shared by all widgets; idle without them
     private bool _fencesVisible = true;
@@ -55,6 +56,7 @@ public partial class App : Application
 
         _store = new SettingsStore();
         _store.Load();
+        LiquidGlass.Changed += UseWallpaperAccent;
         _store.Settings.Theme = ApplyTheme(_store.Settings.Theme);
         if (_store.Settings.StartWithWindows)
             StartupRegistration.KeepUpToDate();
@@ -75,6 +77,7 @@ public partial class App : Application
         _tray.RestoreClicked += RestoreLayout;
         _tray.OneFenceOpenChanged += SetOneFenceOpen;
         _tray.ThemeChanged += SetTheme;
+        _tray.GlassLevelChanged += SetGlassLevel;
         _tray.NewFenceClicked += NewFence;
         _tray.NewWidgetClicked += NewWidget;
         _tray.ToggleFencesClicked += ToggleFences;
@@ -446,7 +449,22 @@ public partial class App : Application
             Resources.MergedDictionaries.Remove(_theme);
         Resources.MergedDictionaries.Add(theme);
         _theme = theme;
+        LiquidGlass.Choose(name == "Liquid", _store!.Settings.GlassLevel);
         return name;
+    }
+
+    // Bars and graphs in the Liquid theme take their colour from the wallpaper.
+    private void UseWallpaperAccent()
+    {
+        if (LiquidGlass.IsActive && _theme != null)
+            _theme["FenceAccent"] = new System.Windows.Media.SolidColorBrush(LiquidGlass.Accent);
+    }
+
+    private void SetGlassLevel(string level)
+    {
+        _store!.Settings.GlassLevel = level;
+        _store.RequestSave();
+        LiquidGlass.Choose(_store.Settings.Theme == "Liquid", level);
     }
 
     private void SetTheme(string name)

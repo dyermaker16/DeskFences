@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using DeskFences.Glass;
 using DeskFences.Models;
 using WinForms = System.Windows.Forms;
 using Drawing = System.Drawing;
@@ -20,6 +21,7 @@ public sealed class TrayIcon : IDisposable
     public event Action<bool>? StartWithWindowsChanged;
     public event Action<bool>? DoubleClickDesktopChanged;
     public event Action<string>? ThemeChanged;
+    public event Action<string>? GlassLevelChanged;  // a LiquidGlass.Levels name
     public event Action<bool>? OneFenceOpenChanged;
     public event Action<bool>? AddNewIconsChanged;
     public event Action? BringBackRemovedClicked;
@@ -39,6 +41,20 @@ public sealed class TrayIcon : IDisposable
                 ThemeChanged?.Invoke(name);
             };
             themeMenu.DropDownItems.Add(item);
+        }
+
+        // Only means something in the Liquid theme.
+        var glassMenu = new WinForms.ToolStripMenuItem("Liquid glass");
+        foreach (var (name, _, _) in LiquidGlass.Levels)
+        {
+            var item = new WinForms.ToolStripMenuItem(name) { Checked = name == settings.GlassLevel };
+            item.Click += (_, _) =>
+            {
+                foreach (WinForms.ToolStripMenuItem other in glassMenu.DropDownItems)
+                    other.Checked = other == item;
+                GlassLevelChanged?.Invoke(name);
+            };
+            glassMenu.DropDownItems.Add(item);
         }
 
         _toggleItem = new WinForms.ToolStripMenuItem("Hide all fences");
@@ -93,6 +109,7 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add(addNewItem);
         menu.Items.Add(bringBackItem);
         menu.Items.Add(themeMenu);
+        menu.Items.Add(glassMenu);
         menu.Items.Add(_startupItem);
         menu.Items.Add(restoreMenu);
         menu.Items.Add("Open settings folder", null, (_, _) =>
@@ -103,7 +120,11 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Quit", null, (_, _) => QuitClicked?.Invoke());
 
-        menu.Opening += (_, _) => bringBackItem.Enabled = settings.AddNewIcons && settings.IgnoredPaths.Count > 0;
+        menu.Opening += (_, _) =>
+        {
+            bringBackItem.Enabled = settings.AddNewIcons && settings.IgnoredPaths.Count > 0;
+            glassMenu.Enabled = settings.Theme == "Liquid";
+        };
 
         _icon = new WinForms.NotifyIcon
         {

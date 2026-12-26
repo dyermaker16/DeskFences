@@ -1,12 +1,12 @@
 using System.IO;
-using System.Windows.Media;
+using System.Text.RegularExpressions;
 using DeskFences.Models;
 using DeskFences.Services;
 
 namespace DeskFences;
 
 // One item shown in a fence: its name, icon and whether the file still exists.
-public class ItemTile
+public partial class ItemTile
 {
     public ItemTile(FenceItem item)
     {
@@ -15,14 +15,19 @@ public class ItemTile
         IsMissing = !File.Exists(item.Path) && !Directory.Exists(item.Path);
         Name = Directory.Exists(item.Path)
             ? Path.GetFileName(item.Path.TrimEnd('\\'))
-            : Path.GetFileNameWithoutExtension(item.Path);
+            : ShortcutEnding().Replace(Path.GetFileNameWithoutExtension(item.Path), "");
         Icon = IconService.GetIcon(item.Path);
     }
+
+    // Windows names shortcuts "Game - Shortcut" (in Spanish "Game - Acceso directo"). Only hidden
+    // here; the file keeps its name.
+    [GeneratedRegex(@" - (Shortcut|Acceso directo)( \(\d+\))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex ShortcutEnding();
 
     public FenceItem Item { get; }
     public string Name { get; }
     public bool IsMissing { get; }
-    public ImageSource? Icon { get; }
+    public IconArt? Icon { get; }
 
     // False when the file appeared, went away or was repointed since this tile was made.
     public bool IsUpToDate =>
