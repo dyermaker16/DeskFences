@@ -263,13 +263,33 @@ public partial class FenceWindow : FluentWindow
         GlassImage.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
         ThemeLayer.Visibility = glass ? Visibility.Collapsed : Visibility.Visible;
         TintLayer.CornerRadius = new CornerRadius(glass ? GlassCorner : 0);
-        // Windows keeps drawing its own frame (shadow, small round corners) outside the pane. Don't
-        // turn that off with DWMWA_NCRENDERING_POLICY: Windows then paints a Windows 7 title bar
-        // over the fence every time it changes size.
+        ShowWindowsFrame(!glass);
         if (glass)
             DrawGlass();
         else
             GlassImage.Source = null;
+    }
+
+    // Around a normal window Windows draws a shadow, small round corners and an outline (blue on the
+    // selected window). The pane has its own shape, so in the Liquid theme the window has no frame
+    // at all. Don't use DWMWA_NCRENDERING_POLICY for this: Windows then paints a Windows 7 title bar
+    // over the fence every time it changes size.
+    private bool _frameless;
+
+    private void ShowWindowsFrame(bool show)
+    {
+        _frameless = !show;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        const int frame = Win32.WS_CAPTION | Win32.WS_THICKFRAME;
+        var style = Win32.GetWindowLong(hwnd, Win32.GWL_STYLE);
+        // Not WS_POPUP as well: WPF then crashes on a title change (the style no longer fits its int).
+        var wanted = show ? style | frame : style & ~frame;
+        if (wanted == style)
+            return;
+        WindowCornerPreference = show ? WindowCornerPreference.Round : WindowCornerPreference.DoNotRound;
+        Win32.SetWindowLong(hwnd, Win32.GWL_STYLE, wanted);
+        Win32.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, Win32.SWP_FRAMECHANGED
+            | Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
     }
 
     // Left and Top change in turn, so draw once, just before the frame is shown.
@@ -343,8 +363,16 @@ public partial class FenceWindow : FluentWindow
         Win32.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, Win32.DWMWA_BORDER_COLOR, ref none, sizeof(uint));
     }
 
-    private static IntPtr ActiveLookHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private IntPtr ActiveLookHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // Without a frame there is no blur to keep on, and Windows would answer any of these by
+        // painting its classic title bar over the pane.
+        if (_frameless && (msg is Win32.WM_NCACTIVATE or Win32.WM_NCPAINT
+                or Win32.WM_NCUAHDRAWCAPTION or Win32.WM_NCUAHDRAWFRAME))
+        {
+            handled = true;
+            return msg == Win32.WM_NCACTIVATE ? 1 : 0;
+        }
         if (msg != Win32.WM_NCACTIVATE)
             return IntPtr.Zero;
 

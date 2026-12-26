@@ -10,6 +10,8 @@ internal static class Win32
     internal const int GWL_STYLE = -16;
     internal const int GWL_EXSTYLE = -20;
     internal const int WS_MAXIMIZEBOX = 0x00010000;
+    internal const int WS_THICKFRAME = 0x00040000;
+    internal const int WS_CAPTION = 0x00C00000;
     internal const int WS_EX_TOOLWINDOW = 0x00000080;
 
     // Clicks on the title bar arrive as non-client messages, because the title bar
@@ -35,6 +37,7 @@ internal static class Win32
     internal const uint SWP_NOMOVE = 0x0002;
     internal const uint SWP_NOZORDER = 0x0004;
     internal const uint SWP_NOACTIVATE = 0x0010;
+    internal const uint SWP_FRAMECHANGED = 0x0020;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct WINDOWPOS
@@ -87,6 +90,9 @@ internal static class Win32
     // --- Always-on blur (a fence is almost never the active window) ---
 
     internal const int WM_NCACTIVATE = 0x0086;
+    internal const int WM_NCPAINT = 0x0085;
+    internal const int WM_NCUAHDRAWCAPTION = 0x00AE;     // undocumented: paint the classic title bar
+    internal const int WM_NCUAHDRAWFRAME = 0x00AF;       // ...and frame
     internal const int DWMWA_BORDER_COLOR = 34;          // Windows 11
     internal const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
 
