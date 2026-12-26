@@ -6,7 +6,7 @@ See-through "fences" for the Windows 11 desktop: labeled boxes that group your s
 (Games, Dev, Create...) without hiding them in folders. They sit on the desktop layer, behind every
 window, and blur the wallpaper behind them.
 
-![Two fences, "Emulators" and a purple-tinted "Games", on a dark wallpaper](docs/screenshot.png)
+![The Liquid theme on a sample desktop: two open fences, two rolled-up ones and three widgets, with the wallpaper bending at the glass edges](docs/screenshot.png)
 
 ## Features
 
