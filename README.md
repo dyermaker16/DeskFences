@@ -16,7 +16,7 @@ window, and blur the wallpaper behind them.
   emulators, programs in the same folder as others there); the rest wait in a small *New* fence that
   only shows when it has something. Right-click > *Move to* sends one to another fence. Icons you
   remove stay removed (the tray can bring them back). Can be switched off in the tray.
-- **Layout backups:** one per day, plus one before new icons, deleting a fence or a restore. Tray >
+- **Layout backups:** one per day, plus one before new icons, deleting a fence, auto grid or a restore. Tray >
   *Restore layout*.
 - **Stays on the desktop.** Behind all windows, never in Alt+Tab or the taskbar, survives Win+D and
   an Explorer restart.
@@ -38,7 +38,10 @@ window, and blur the wallpaper behind them.
 - **System widgets** in the same glass style, so you don't need Rainmeter for the basics: *CPU*,
   *Memory*, *Network* (in and out), *Drives* (a bar per drive) and *Notes*. Each one is
   a small fence: drag, snap, roll up, rename, colour. One-minute graphs, about 0.1% CPU.
-- **Snaps** to other fences' edges and to a 10 px grid when you move it.
+- **Grid lines:** blue lines show while you move or resize a fence, and it snaps to them and to the
+  other fences as you go. A bright line means it lines up with another fence. Hold *Shift* to place it freely.
+- **Auto grid** (off by default, in the tray): keeps the fences in tidy columns with equal widths and even
+  gaps. Drag a fence up or down to change the order. The layout is backed up before it's switched on.
 - **Tray icon:** new fence, new widget, hide/show all, theme, glass level, start with Windows, open the settings folder, quit.
 - Everything is saved to `%AppData%\DeskFences\fences.json` (written atomically, so a crash can't
   corrupt it). Sharp on every monitor (per-monitor DPI aware).

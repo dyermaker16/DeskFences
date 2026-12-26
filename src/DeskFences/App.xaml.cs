@@ -5,6 +5,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using DeskFences.Glass;
+using DeskFences.Layout;
 using DeskFences.Models;
 using DeskFences.Services;
 
@@ -78,6 +79,8 @@ public partial class App : Application
         _tray.OneFenceOpenChanged += SetOneFenceOpen;
         _tray.ThemeChanged += SetTheme;
         _tray.GlassLevelChanged += SetGlassLevel;
+        _tray.ShowGridChanged += SetShowGrid;
+        _tray.AutoGridChanged += SetAutoGrid;
         _tray.NewFenceClicked += NewFence;
         _tray.NewWidgetClicked += NewWidget;
         _tray.ToggleFencesClicked += ToggleFences;
@@ -136,6 +139,9 @@ public partial class App : Application
         window.HeightLimit = OpenHeightLimit;
         window.ItemsChanged += UpdateInbox;
         window.ItemRemoved += Ignore;
+        window.PlacedByUser += (fence, from) => LineUp(fence, from);
+        window.HeightChanged += LineUpSoon;
+        window.IsVisibleChanged += (_, _) => LineUpSoon();
         window.ItemsDropped += paths => OnItemsDropped(window, paths);
         _fences.Add(window);
         if (_fencesVisible && window.HasSomethingToShow)
@@ -294,7 +300,10 @@ public partial class App : Application
         foreach (var fence in _fences.ToList())
             fence.Close();
         _fences.Clear();
-        // Only the layout comes back; the theme and the tray options stay as they are.
+        // Only the layout comes back; the theme and the tray options stay as they are. Except that
+        // auto grid would move a layout made without it straight away again.
+        if (_store.Settings.AutoGrid && !backup.Settings.AutoGrid)
+            _tray!.TurnOffAutoGrid();
         _store.Settings.Fences = backup.Settings.Fences;
         _store.Settings.IgnoredPaths = backup.Settings.IgnoredPaths;
         _store.SaveNow();
@@ -312,7 +321,7 @@ public partial class App : Application
     private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     private static bool SameName(string a, string b) => SamePath(Path.GetFileName(a), Path.GetFileName(b));
 
-    private const double StackGap = 12;          // space between stacked fences
+    private const double StackGap = DragGuide.Gap;   // space between stacked fences
     private const double ColumnTolerance = 12;   // fences whose left edges are this close share a column
 
     // Accordion: opening one icon fence rolls up the others, and the fences in its column slide so
@@ -320,7 +329,10 @@ public partial class App : Application
     private void OnFenceRolled(FenceWindow rolled)
     {
         if (!_store!.Settings.OneFenceOpen || !rolled.IsIconFence)
+        {
+            LineUp();
             return;
+        }
 
         if (!rolled.Model.IsCollapsed)
         {
@@ -330,7 +342,80 @@ public partial class App : Application
                     other.RollUp();
             }
         }
-        Restack(rolled);
+        if (_store.Settings.AutoGrid)
+            LineUp();
+        else
+            Restack(rolled);
+    }
+
+    private bool _lineUpWaiting;
+
+    // Several fences often change together: line up once, when they are done.
+    private void LineUpSoon()
+    {
+        if (_lineUpWaiting || !_store!.Settings.AutoGrid)
+            return;
+        _lineUpWaiting = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _lineUpWaiting = false;
+            LineUp();
+        });
+    }
+
+    // Auto grid: puts every fence on the grid, in columns with even gaps (Layout/AutoGrid.cs).
+    // moved is the fence the user just moved (from is where it was) or resized (from is null).
+    private void LineUp(FenceWindow? moved = null, Point? from = null)
+    {
+        if (!_store!.Settings.AutoGrid)
+            return;
+        foreach (var screen in _fences.Where(f => f.IsVisible).GroupBy(f => f.WorkArea))
+        {
+            var grid = new DeskGrid(screen.Key, DeskGrid.Unit);
+            var blocks = screen.Select(f => new AutoGrid.Block<FenceWindow>
+            {
+                Fence = f, Left = f.Goal.X, Top = f.Goal.Y, Width = f.Model.Width,
+                Span = f.StackWidth, Home = f.Model.ColumnTop
+            }).ToList();
+            var dropped = blocks.FirstOrDefault(b => b.Fence == moved);
+            AutoGrid.Columns(blocks, grid, dropped);
+            foreach (var block in blocks)
+                block.Fence.SetOpenWidth(block.Width);
+            foreach (var block in blocks)
+            {
+                block.Height = block.Fence.StackHeight;
+                block.Span = block.Fence.StackWidth;
+            }
+            AutoGrid.Stack(blocks, grid, StackGap, dropped, from);
+            foreach (var block in blocks)
+            {
+                block.Fence.Model.ColumnTop = block.Home;
+                block.Fence.MoveTo(block.Left, block.Top);
+            }
+        }
+        // An open fence may have less or more room now.
+        foreach (var fence in _fences.Where(f => f.IsVisible && f.IsIconFence))
+            fence.Refit();
+        _store.RequestSave();
+    }
+
+    private void SetShowGrid(bool enabled)
+    {
+        _store!.Settings.ShowGrid = enabled;
+        _store.RequestSave();
+    }
+
+    private void SetAutoGrid(bool enabled)
+    {
+        if (enabled)
+        {
+            _store!.Backup(LayoutBackups.BeforeAutoGrid);
+            foreach (var fence in _store.Settings.Fences)
+                fence.ColumnTop = null;   // start from where they are now
+        }
+        _store!.Settings.AutoGrid = enabled;
+        _store.RequestSave();
+        LineUp();
     }
 
     private void Restack(FenceWindow member)
@@ -349,9 +434,10 @@ public partial class App : Application
     // The icon fences stacked with this one, top to bottom.
     private List<FenceWindow> Column(FenceWindow? member) => member == null
         ? new()
-        : _fences.Where(f => f.IsIconFence && f.IsVisible && SameColumn(f, member)).OrderBy(f => f.Top).ToList();
+        : _fences.Where(f => (f.IsIconFence || _store!.Settings.AutoGrid) && f.IsVisible && SameColumn(f, member))
+            .OrderBy(f => f.Goal.Y).ToList();
 
-    private static bool SameColumn(FenceWindow a, FenceWindow b) => Math.Abs(a.Left - b.Left) <= ColumnTolerance;
+    private static bool SameColumn(FenceWindow a, FenceWindow b) => Math.Abs(a.Goal.X - b.Goal.X) <= ColumnTolerance;
 
     // With one fence open at a time, the open one leaves room for the pills in its column, so the
     // last one doesn't end up under the taskbar.
@@ -365,8 +451,8 @@ public partial class App : Application
         var column = Column(fence);
         if (column.Count == 0)
             return double.PositiveInfinity;
-        var others = column.Where(f => f != fence).Sum(f => f.PillHeight + StackGap);
-        return area.Bottom - StackGap - column[0].Top - others;
+        var others = column.Where(f => f != fence).Sum(f => (f.IsIconFence ? f.PillHeight : f.StackHeight) + StackGap);
+        return area.Bottom - StackGap - column[0].Goal.Y - others;
     }
 
     private void SetOneFenceOpen(bool enabled)

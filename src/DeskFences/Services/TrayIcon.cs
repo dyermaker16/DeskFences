@@ -12,6 +12,7 @@ public sealed class TrayIcon : IDisposable
 {
     private readonly WinForms.NotifyIcon _icon;
     private readonly WinForms.ToolStripMenuItem _toggleItem;
+    private readonly WinForms.ToolStripMenuItem _autoGridItem;
     private readonly WinForms.ToolStripMenuItem _startupItem;
 
     public event Action? NewFenceClicked;
@@ -24,6 +25,8 @@ public sealed class TrayIcon : IDisposable
     public event Action<string>? GlassLevelChanged;  // a LiquidGlass.Levels name
     public event Action<bool>? OneFenceOpenChanged;
     public event Action<bool>? AddNewIconsChanged;
+    public event Action<bool>? ShowGridChanged;
+    public event Action<bool>? AutoGridChanged;
     public event Action? BringBackRemovedClicked;
     public event Action<LayoutBackup>? RestoreClicked;
 
@@ -74,6 +77,20 @@ public sealed class TrayIcon : IDisposable
         };
         oneOpenItem.CheckedChanged += (_, _) => OneFenceOpenChanged?.Invoke(oneOpenItem.Checked);
 
+        var gridItem = new WinForms.ToolStripMenuItem("Grid lines when moving fences")
+        {
+            CheckOnClick = true,
+            Checked = settings.ShowGrid
+        };
+        gridItem.CheckedChanged += (_, _) => ShowGridChanged?.Invoke(gridItem.Checked);
+
+        _autoGridItem = new WinForms.ToolStripMenuItem("Auto grid (keep fences lined up)")
+        {
+            CheckOnClick = true,
+            Checked = settings.AutoGrid
+        };
+        _autoGridItem.CheckedChanged += (_, _) => AutoGridChanged?.Invoke(_autoGridItem.Checked);
+
         _startupItem = new WinForms.ToolStripMenuItem("Start with Windows")
         {
             CheckOnClick = true,
@@ -106,6 +123,8 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add(_toggleItem);
         menu.Items.Add(doubleClickItem);
         menu.Items.Add(oneOpenItem);
+        menu.Items.Add(gridItem);
+        menu.Items.Add(_autoGridItem);
         menu.Items.Add(addNewItem);
         menu.Items.Add(bringBackItem);
         menu.Items.Add(themeMenu);
@@ -153,6 +172,9 @@ public sealed class TrayIcon : IDisposable
         using var stream = System.Windows.Application.GetResourceStream(uri).Stream;
         return new Drawing.Icon(stream, WinForms.SystemInformation.SmallIconSize);
     }
+
+    // The menu item tells App about it.
+    public void TurnOffAutoGrid() => _autoGridItem.Checked = false;
 
     public void SetFencesVisible(bool visible)
     {

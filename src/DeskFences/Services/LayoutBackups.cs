@@ -14,6 +14,7 @@ public static class LayoutBackups
     public const string BeforeNewIcons = "newicons";
     public const string BeforeDelete = "delete";
     public const string BeforeRestore = "restore";
+    public const string BeforeAutoGrid = "autogrid";
 
     private const int KeepPerReason = 10;
     private const string Stamp = "yyyyMMdd-HHmmss";
@@ -91,6 +92,7 @@ public sealed record LayoutBackup(DateTime Taken, string Reason, AppSettings Set
             LayoutBackups.BeforeNewIcons => "before new icons",
             LayoutBackups.BeforeDelete => "before deleting a fence",
             LayoutBackups.BeforeRestore => "before a restore",
+            LayoutBackups.BeforeAutoGrid => "before auto grid",
             _ => Reason,
         };
         var fences = Settings.Fences.Where(f => f.Kind == FenceKinds.Icons && !f.IsInbox).ToList();

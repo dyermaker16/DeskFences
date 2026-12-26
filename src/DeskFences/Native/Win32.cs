@@ -13,12 +13,17 @@ internal static class Win32
     internal const int WS_THICKFRAME = 0x00040000;
     internal const int WS_CAPTION = 0x00C00000;
     internal const int WS_EX_TOOLWINDOW = 0x00000080;
+    internal const int WS_EX_TRANSPARENT = 0x00000020;   // clicks go through
+    internal const int WS_EX_NOACTIVATE = 0x08000000;
 
     // Clicks on the title bar arrive as non-client messages, because the title bar
     // answers WM_NCHITTEST with HTCAPTION (that's what makes it draggable).
     internal const int WM_NCHITTEST = 0x0084;
     internal const int WM_ENTERSIZEMOVE = 0x0231;   // user starts dragging or resizing the window
     internal const int WM_EXITSIZEMOVE = 0x0232;    // ...and lets go
+    internal const int WM_SIZING = 0x0214;          // lParam: the rectangle it is about to get
+    internal const int WM_MOVING = 0x0216;
+    internal const int WM_WINDOWPOSCHANGED = 0x0047;
     internal const int WM_NCLBUTTONDBLCLK = 0x00A3;
     internal const int WM_NCRBUTTONUP = 0x00A5;
     internal const int HTCLIENT = 1;
@@ -227,6 +232,43 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     internal static extern IntPtr WindowFromPoint(POINT point);
+
+    // --- Grid lines and snapping ---
+
+    internal const int VK_SHIFT = 0x10;
+    internal const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    internal static extern short GetAsyncKeyState(int key);   // negative while the key is down
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr MonitorFromRect(ref RECT rect, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+    // The monitor without the taskbar, in physical pixels.
+    internal static System.Windows.Rect WorkArea(IntPtr monitor)
+    {
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        GetMonitorInfo(monitor, ref info);
+        var r = info.rcWork;
+        return new System.Windows.Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+    }
 
     [DllImport("user32.dll")]
     internal static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);

@@ -9,6 +9,7 @@ public class FenceModel
     public double Width { get; set; } = 360;
     public double Height { get; set; } = 260;
     public bool IsCollapsed { get; set; }
+    public double? ColumnTop { get; set; }   // auto grid: where its column starts
     public string? Tint { get; set; }   // e.g. "#3060A0FF", null = default
     public List<FenceItem> Items { get; set; } = new();
 

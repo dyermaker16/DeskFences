@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using DeskFences.Glass;
+using DeskFences.Layout;
 using DeskFences.Models;
 using DeskFences.Native;
 using DeskFences.Services;
@@ -44,6 +45,8 @@ public partial class FenceWindow : FluentWindow
 
     // App owns the fence list, so these ask it to act.
     public event Action? NewFenceRequested;
+    public event Action<FenceWindow, Point?>? PlacedByUser;   // moved (from that point) or resized (null)
+    public event Action? HeightChanged;               // icons came or went, or the screen changed
     public event Action<FenceWindow>? DeleteRequested;
     public event Action<FenceWindow>? RolledByUser;   // the roll-up arrow was clicked
     public event Action? ItemsChanged;                // an icon was added, moved or removed
@@ -220,6 +223,7 @@ public partial class FenceWindow : FluentWindow
             ApplyCollapsed(animate: false);   // the pill fits the count
         else
             Refit();                          // a row more or less
+        HeightChanged?.Invoke();
     }
 
     // Icons sit in equal cells: as many columns as fit, spread over the whole width.
@@ -431,27 +435,52 @@ public partial class FenceWindow : FluentWindow
     private Rect _moveStart;
     private double _heightBefore;
 
-    // Snaps after a move, not after a resize (snapping the position then would shift the far edge).
+    private DragGuide? _guide;   // while dragging or resizing with the grid on
+
+    // With the grid off: snaps after a move, not after a resize (snapping the position then would shift the far edge).
     private IntPtr MoveHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == Win32.WM_ENTERSIZEMOVE)
         {
             _moveStart = new Rect(Left, Top, ActualWidth, ActualHeight);
             _heightBefore = Model.Height;
+            if (_store.Settings.ShowGrid)
+                _guide = new DragGuide(this, Application.Current.Windows.OfType<FenceWindow>()
+                    .Where(f => f != this && f.IsVisible), _store.Settings.AutoGrid);
+        }
+        else if (msg == Win32.WM_MOVING && _guide != null)
+        {
+            _guide.Moving(lParam);
+            handled = true;
+            return 1;
+        }
+        else if (msg == Win32.WM_WINDOWPOSCHANGED)
+        {
+            _guide?.KeepLinesUnder();
+        }
+        else if (msg == Win32.WM_SIZING && _guide != null)
+        {
+            _guide.Sizing((int)wParam, lParam);
+            handled = true;
+            return 1;
         }
         else if (msg == Win32.WM_EXITSIZEMOVE)
         {
             var moved = Left != _moveStart.X || Top != _moveStart.Y;
             var resized = ActualWidth != _moveStart.Width || ActualHeight != _moveStart.Height;
-            if (moved && !resized)
+            if (moved && !resized && _guide == null)
                 Snap();
-            else if (resized && IsIconFence && !Model.IsCollapsed)
+            if (resized && IsIconFence && !Model.IsCollapsed)
             {
                 // Tall enough for every icon: keep the height chosen earlier, as room for new rows.
                 if (ActualHeight >= FullHeight - 1)
                     Model.Height = Math.Max(Model.Height, _heightBefore);
                 Refit();
             }
+            _guide?.End();
+            _guide = null;
+            if (moved || resized)
+                PlacedByUser?.Invoke(this, resized ? null : _moveStart.TopLeft);
         }
         return IntPtr.Zero;
     }
@@ -562,6 +591,7 @@ public partial class FenceWindow : FluentWindow
     // The height this fence will have once any roll animation ends; App stacks fences with it.
     public double StackHeight => Model.IsCollapsed ? CollapsedHeight : OpenHeight;
     public double PillHeight => CollapsedHeight;
+    public double StackWidth => Model.IsCollapsed ? CollapsedWidth : Model.Width;
 
     // Set while the fence is open but shorter than Model.Height, to keep its stack on screen.
     private double? _shortened;
@@ -583,36 +613,80 @@ public partial class FenceWindow : FluentWindow
         ApplyCollapsed(animate: false);
     }
 
-    // Window.Top can't be animated smoothly either, so the same trick as the roll animation.
-    private static readonly DependencyProperty AnimatedTopProperty = DependencyProperty.Register(
-        "AnimatedTop", typeof(double), typeof(FenceWindow),
+    // Moving can't be animated smoothly either, so the same trick as the roll animation.
+    private static readonly DependencyProperty MoveProgressProperty = DependencyProperty.Register(
+        "MoveProgress", typeof(double), typeof(FenceWindow),
         new PropertyMetadata(0.0, (d, e) =>
         {
             var window = (FenceWindow)d;
-            if (window._moving)
-                window.Top = (double)e.NewValue;
+            if (!window._moving)
+                return;
+            var t = (double)e.NewValue;
+            var dpi = VisualTreeHelper.GetDpi(window);
+            var at = window._moveFrom + (window._moveTo - window._moveFrom) * t;
+            Win32.SetWindowPos(new WindowInteropHelper(window).Handle, IntPtr.Zero,
+                (int)Math.Round(at.X * dpi.DpiScaleX), (int)Math.Round(at.Y * dpi.DpiScaleY), 0, 0,
+                Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
         }));
 
     private bool _moving;
+    private Point _moveFrom;
+    private Point _moveTo;
 
-    // Slides the fence up or down to a new Top (used when App restacks a column).
-    public void MoveTo(double top)
+    // The monitor it is on, without the taskbar, in the same units as Left and Top.
+    public Rect WorkArea
     {
-        if (Math.Abs(top - Top) < 0.5)
+        get
+        {
+            Win32.GetWindowRect(new WindowInteropHelper(this).Handle, out var r);
+            var area = Win32.WorkArea(Win32.MonitorFromRect(ref r, Win32.MONITOR_DEFAULTTONEAREST));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return new Rect(area.X / dpi.DpiScaleX, area.Y / dpi.DpiScaleY,
+                area.Width / dpi.DpiScaleX, area.Height / dpi.DpiScaleY);
+        }
+    }
+
+    // Where it is, or will be once it stops sliding.
+    public Point Goal => _moving ? _moveTo : new Point(Left, Top);
+
+    // Slides the fence to a new place (used when App lines fences up).
+    public void MoveTo(double top) => MoveTo(Goal.X, top);
+
+    public void MoveTo(double left, double top)
+    {
+        if (Math.Abs(top - Goal.Y) < 0.5 && Math.Abs(left - Goal.X) < 0.5)
             return;
 
+        BeginAnimation(MoveProgressProperty, null);
+        _moveFrom = new Point(Left, Top);
+        _moveTo = new Point(left, top);
         _moving = true;
-        var slide = new DoubleAnimation(Top, top, RollDuration)
+        var slide = new DoubleAnimation(0, 1, RollDuration)
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
         slide.Completed += (_, _) =>
         {
+            // A newer slide may have replaced this one.
+            if (_moveTo != new Point(left, top))
+                return;
             _moving = false;
-            BeginAnimation(AnimatedTopProperty, null);
+            BeginAnimation(MoveProgressProperty, null);
+            Left = left;
             Top = top;
         };
-        BeginAnimation(AnimatedTopProperty, slide);
+        BeginAnimation(MoveProgressProperty, slide);
+    }
+
+    // The width it has when open.
+    public void SetOpenWidth(double width)
+    {
+        if (Math.Abs(width - Model.Width) < 0.5)
+            return;
+        Model.Width = width;
+        FitTiles();
+        _store.RequestSave();
+        ApplyCollapsed(animate: false);
     }
 
     // Used by App to keep one fence open at a time.
@@ -706,7 +780,11 @@ public partial class FenceWindow : FluentWindow
     // Monitor added, removed or moved: the fence may now be off-screen.
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(EnsureOnScreen);
+        Dispatcher.Invoke(() =>
+        {
+            EnsureOnScreen();
+            HeightChanged?.Invoke();
+        });
     }
 
     // Only accept files. Always "Link", never "Move": the original file stays where it is.
